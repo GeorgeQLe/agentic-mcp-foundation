@@ -1,6 +1,7 @@
 """Private loopback RPC and exclusive local ownership for shared coordinators."""
 
 import hmac
+import http.client
 import json
 import os
 import secrets
@@ -11,8 +12,6 @@ import time
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-
-import httpx
 
 from . import PROTOCOL_VERSION, LifecycleError
 
@@ -71,15 +70,25 @@ def rpc(endpoint, operation, payload=None, timeout=15):
     ):
         raise LifecycleError("INCOMPATIBLE_RUNTIME", "Malformed/incompatible coordinator endpoint")
     try:
-        with httpx.Client(timeout=timeout, trust_env=False) as client:
-            response = client.post(
-                f"http://127.0.0.1:{port}/rpc",
-                headers={"Authorization": "Bearer " + endpoint["token"]},
-                json={"operation": operation, "payload": payload or {}},
+        # Plain loopback HTTP: a general client would build a TLS context for every call.
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+        try:
+            connection.request(
+                "POST",
+                "/rpc",
+                json.dumps({"operation": operation, "payload": payload or {}}, allow_nan=False),
+                {
+                    "Authorization": "Bearer " + endpoint["token"],
+                    "Content-Type": "application/json",
+                },
             )
-            response.raise_for_status()
-            body = response.json()
-    except (httpx.HTTPError, ValueError, KeyError) as exc:
+            response = connection.getresponse()
+            if response.status != 200:
+                raise ValueError(f"Unexpected HTTP status {response.status}")
+            body = json.loads(response.read())
+        finally:
+            connection.close()
+    except (OSError, http.client.HTTPException, ValueError, KeyError) as exc:
         raise LifecycleError(
             "COORDINATOR_UNAVAILABLE",
             "Coordinator unavailable; reconnect and recover the same job/key before retrying",
