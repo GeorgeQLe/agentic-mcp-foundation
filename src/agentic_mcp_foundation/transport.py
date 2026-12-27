@@ -76,7 +76,12 @@ def rpc(endpoint, operation, payload=None, timeout=15):
             connection.request(
                 "POST",
                 "/rpc",
-                json.dumps({"operation": operation, "payload": payload or {}}, allow_nan=False),
+                json.dumps(
+                    {"operation": operation, "payload": payload or {}},
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                    allow_nan=False,
+                ).encode("utf-8"),
                 {
                     "Authorization": "Bearer " + endpoint["token"],
                     "Content-Type": "application/json",
