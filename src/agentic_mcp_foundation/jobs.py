@@ -32,6 +32,7 @@ class JobStore:
                 "phase TEXT NOT NULL, result TEXT, error TEXT, cancel INTEGER NOT NULL DEFAULT 0, "
                 "created REAL NOT NULL, updated REAL NOT NULL)"
             )
+            db.execute("CREATE INDEX IF NOT EXISTS jobs_created ON jobs(created)")
         path.chmod(0o600)
 
     @contextmanager

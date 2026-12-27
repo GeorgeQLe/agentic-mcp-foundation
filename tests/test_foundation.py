@@ -314,6 +314,37 @@ def test_darwin_identity_uses_kernel_birth_time_and_rejects_unverifiable_process
         processes.identity(123)
 
 
+def test_loopback_rpc_preserves_unicode_payload_budget():
+    from agentic_mcp_foundation import PROTOCOL_VERSION
+    from agentic_mcp_foundation.transport import rpc
+
+    class Echo(BaseHTTPRequestHandler):
+        def do_POST(self):
+            raw = self.rfile.read(int(self.headers["Content-Length"]))
+            if len(raw) > 1024 * 1024:
+                self.send_error(413)
+                return
+            data = json.loads(raw)
+            result = {"message": data["payload"]["message"], "bytes": len(raw)}
+            reply = json.dumps({"ok": True, "result": result}, ensure_ascii=False).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(reply)))
+            self.end_headers()
+            self.wfile.write(reply)
+
+    # This message fits in the coordinator's 1 MiB limit only as compact UTF-8.
+    message = "日本語" * 60_000
+    with LoopbackServer(("127.0.0.1", 0), Echo) as server:
+        endpoint = {"protocol": PROTOCOL_VERSION, "port": server.server_port, "token": "fixture"}
+        thread = threading.Thread(target=server.handle_request, daemon=True)
+        thread.start()
+        response = rpc(endpoint, "echo", {"message": message})
+        thread.join(timeout=5)
+    expected = '{"operation":"echo","payload":{"message":"' + message + '"}}'
+    assert response["bytes"] == len(expected.encode("utf-8"))
+    assert response["message"] == message
+
+
 def test_loopback_server_never_reverse_resolves(monkeypatch):
     def stalled(*_):
         raise AssertionError("getfqdn stalls for 30+ seconds on some macOS hosts")
